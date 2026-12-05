@@ -428,7 +428,33 @@ export function playwrightRuntimeSource(opts: RuntimeSourceOptions): string {
   const browsersDirExpr = opts.browsersDir ? JSON.stringify(path.resolve(opts.browsersDir)) : `join(root, "browsers")`;
   return `import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+// Windows: keep every child process windowless.
+//
+// chrome-headless-shell.exe is a CONSOLE-subsystem binary and Playwright's own
+// launchProcess() does NOT pass windowsHide, so every browser launch allocates a
+// console window for a frame. The DSH desktop host is a GUI process with no
+// console of its own, which is exactly why the flash is visible on every
+// rendered page. Patching spawn here — before playwright is imported — covers
+// the browser, the driver, and every helper Playwright shells out to (taskkill,
+// registry probes). The module object is mutated rather than the ESM namespace
+// because builtin namespaces are sealed, while the underlying CJS exports
+// object that playwright's bundle holds is not.
+if (process.platform === "win32") {
+  const childProcess = createRequire(import.meta.url)("node:child_process");
+  if (typeof childProcess.spawn === "function" && !childProcess.spawn.__slideStudioHidden) {
+    const originalSpawn = childProcess.spawn;
+    const hiddenSpawn = function hiddenSpawn(command, args, options) {
+      const base = options === undefined || options === null ? {} : options;
+      if (base.windowsHide !== undefined) return originalSpawn.call(this, command, args, base);
+      return originalSpawn.call(this, command, args, { ...base, windowsHide: true });
+    };
+    hiddenSpawn.__slideStudioHidden = true;
+    childProcess.spawn = hiddenSpawn;
+  }
+}
 
 const PINNED_PLAYWRIGHT_VERSION = ${JSON.stringify(opts.version)};
 const PINNED_CHROMIUM_REVISION = ${JSON.stringify(opts.revision)};
