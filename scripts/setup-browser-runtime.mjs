@@ -29,7 +29,25 @@ const seedEnv = String(process.env.SLIDESTUDIO_PLAYWRIGHT_RUNTIME_SOURCE || "").
 // packages/presentation-run/src/domain/playwright-runtime.ts — keep aligned.
 const runtimeSource = `import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+// Windows: keep every child process windowless. chrome-headless-shell.exe is a
+// CONSOLE-subsystem binary and Playwright's launchProcess() does not pass
+// windowsHide, so each browser launch allocates a console window for a frame.
+if (process.platform === "win32") {
+  const childProcess = createRequire(import.meta.url)("node:child_process");
+  if (typeof childProcess.spawn === "function" && !childProcess.spawn.__slideStudioHidden) {
+    const originalSpawn = childProcess.spawn;
+    const hiddenSpawn = function hiddenSpawn(command, args, options) {
+      const base = options === undefined || options === null ? {} : options;
+      if (base.windowsHide !== undefined) return originalSpawn.call(this, command, args, base);
+      return originalSpawn.call(this, command, args, { ...base, windowsHide: true });
+    };
+    hiddenSpawn.__slideStudioHidden = true;
+    childProcess.spawn = hiddenSpawn;
+  }
+}
 
 const PINNED_PLAYWRIGHT_VERSION = ${JSON.stringify(PINNED_PLAYWRIGHT_VERSION)};
 const PINNED_CHROMIUM_REVISION = ${JSON.stringify(PINNED_CHROMIUM_REVISION)};
